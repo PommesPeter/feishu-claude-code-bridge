@@ -32,6 +32,9 @@ export interface ProcessEntry {
    * WS handshake — undefined until the connection is up, or on processes
    * registered by older versions of the bridge. */
   botName?: string;
+  /** Local coding agent used by this bridge process. Older entries omit it. */
+  agentId?: string;
+  agentName?: string;
 }
 
 interface RegistryFile {
@@ -114,6 +117,8 @@ export interface RegisterArgs {
   tenant: TenantBrand;
   configPath: string;
   version: string;
+  agentId?: string;
+  agentName?: string;
 }
 
 /**
@@ -123,8 +128,11 @@ export interface RegisterArgs {
  *
  * Caller is responsible for installing cleanup that calls `unregister`.
  */
-export async function register(args: RegisterArgs): Promise<ProcessEntry> {
-  const live = readAndPrune();
+export async function register(
+  args: RegisterArgs,
+  path: string = paths.processesFile,
+): Promise<ProcessEntry> {
+  const live = readAndPrune(path);
   const entry: ProcessEntry = {
     id: generateShortId(),
     pid: process.pid,
@@ -133,8 +141,10 @@ export async function register(args: RegisterArgs): Promise<ProcessEntry> {
     configPath: args.configPath,
     startedAt: new Date().toISOString(),
     version: args.version,
+    agentId: args.agentId,
+    agentName: args.agentName,
   };
-  await writeAtomic([...live, entry], paths.processesFile);
+  await writeAtomic([...live, entry], path);
   return entry;
 }
 
@@ -153,7 +163,9 @@ export async function unregister(id: string): Promise<void> {
  */
 export async function updateEntry(
   id: string,
-  patch: Partial<Pick<ProcessEntry, 'appId' | 'tenant' | 'configPath' | 'botName'>>,
+  patch: Partial<
+    Pick<ProcessEntry, 'appId' | 'tenant' | 'configPath' | 'botName' | 'agentId' | 'agentName'>
+  >,
 ): Promise<void> {
   const live = readAndPrune();
   let changed = false;

@@ -1,6 +1,6 @@
 # lark-channel-bridge
 
-把飞书 / Lark 消息和本地 Claude Code CLI 打通的轻量 bot，用一条命令起服务，扫码绑应用，在飞书里和 Claude 对话、让它读图 / 改代码。
+把飞书 / Lark 消息和本地 CLI 编程 agent 打通的轻量 bot，用一条命令起服务，扫码绑应用，在飞书里和 Claude Code 或 Codex 对话、让它读图 / 改代码。
 
 [English README](./README.md)
 
@@ -8,18 +8,19 @@
 
 ## 能干什么
 
-- 在飞书（私聊直接发；群里 `@bot`）把消息转给本地的 `claude` CLI，Claude 在你指定的工作目录里工作
-- **流式卡片**：Claude 的文本和工具调用实时出现在同一张卡片上，不用傻等
-- **会话延续**：每个 chat 独立 session，对话能接着上次说
+- 在飞书（私聊直接发；群里 `@bot`）把消息转给本地的 `claude` 或 `codex` CLI，agent 在你指定的工作目录里工作
+- **流式卡片**：agent 的文本和工具调用实时出现在同一张卡片上，不用傻等
+- **会话延续**：每个 chat 独立 agent session，对话能接着上次说
 - **抢占 + 批处理**：中途发新消息会打断旧任务；快速连发几条会合并成一次请求
 - **多工作空间**：`/ws` 切换不同项目，session 自己重置
-- **图片 / 文件**：直接发给 bot，Claude 会读本地下载的文件路径
+- **图片 / 文件**：直接发给 bot，当前 agent 会读本地下载的文件路径
 - **卡片按钮**：`/help` `/ws list` `/status` 返回交互卡片，点按钮直接操作
 
 ## 前置条件
 
 - Node.js **≥ 20**
-- `claude` CLI 已安装并登录：https://docs.anthropic.com/en/docs/claude-code/quickstart
+- 默认 Claude Code 模式需要 `claude` CLI 已安装并登录：https://docs.anthropic.com/en/docs/claude-code/quickstart
+- 可选：如果用 `--agent codex`，需要本机 `codex` CLI 已安装并登录
 - 一个飞书 / Lark PersonalAgent 应用（首次启动的扫码向导能帮你创建）
 
 ## 安装
@@ -36,6 +37,12 @@ pnpm add -g lark-channel-bridge
 lark-channel-bridge run
 ```
 
+默认 agent 是 Claude Code。要改用 Codex CLI：
+
+```bash
+lark-channel-bridge run --agent codex
+```
+
 第一次跑会检测到没配置应用，**自动进入扫码向导**：
 
 1. 终端渲染一个二维码
@@ -50,7 +57,8 @@ lark-channel-bridge run
 **进程层**（在你自己的 shell 里直接跑 bridge）:
 
 ```
-lark-channel-bridge run [-c <config>]     前台启动 bot
+lark-channel-bridge run [-c <config>] [--agent claude|codex]
+                                          前台启动 bot
 lark-channel-bridge ps                    列出本机所有正在跑的 bridge 进程
 lark-channel-bridge kill <id|#>           kill 指定 bridge 进程（SIGTERM，2s 后 SIGKILL）
 lark-channel-bridge --help                列所有命令
@@ -61,7 +69,8 @@ lark-channel-bridge --help                列所有命令
 > ⚠️ **服务层命令必须先全局安装,不能直接用 npx**。daemon 的 launchd plist / systemd unit / Windows 任务里会**硬编码** bridge CLI 的路径;通过 `npx lark-channel-bridge start` 调用时,这条路径在 npm 的临时缓存里(`~/.npm/_npx/<hash>/...`),会被 GC 清掉 — 一旦缓存清理,daemon 就起不来了。请先 `npm install -g lark-channel-bridge`,再 `lark-channel-bridge start`。`bridge run` 用 npx 调用没问题(单次进程)。
 
 ```
-lark-channel-bridge start                 注册（如需）+ 启动后台 daemon
+lark-channel-bridge start [--agent claude|codex]
+                                          注册（如需）+ 启动后台 daemon
 lark-channel-bridge stop                  停止 daemon 并关闭开机自启
 lark-channel-bridge restart               重启 daemon
 lark-channel-bridge status                查看 daemon 状态（pid、日志路径、上次退出码）
@@ -74,6 +83,8 @@ daemon 崩溃会被自动拉起，用户登录时也会自动启动。平台映�
 - **Windows** → Task Scheduler 任务 `LarkChannelBridge.Bot`，触发条件为 ONLOGON。启动脚本位于 `~/.lark-channel/daemon-launcher.cmd`。
 
 daemon 的 stdout / stderr 写到 `~/.lark-channel/logs/daemon-stdout.log` 和 `daemon-stderr.log`，跟 bridge 自己的每日结构化日志放在同一个目录。
+
+`start --agent codex` 会把 agent 选择写进服务定义文件，之后 daemon 重启仍然使用 Codex。不管选 Claude 还是 Codex，飞书里的命令和交互方式都不变。
 
 > 多开同一个 app 时，开放平台会把事件随机推到其中一个长连接。`run` 启动前会检测同 app 已有的进程，TTY 下提示 `[c]ontinue / [k]ill old / [a]bort` 三选；非 TTY 只 warn 并继续。
 
@@ -90,13 +101,13 @@ daemon 的 stdout / stderr 写到 `~/.lark-channel/logs/daemon-stdout.log` 和 `
 | `/status` | 当前 cwd / session / agent（卡片 + 按钮） |
 | `/config` | 调整偏好（消息回复方式、工具调用显示等） |
 | `/stop` | 终止当前正在跑的 run（也可点卡片底部 ⏹ 终止 按钮） |
-| `/timeout [N\|off\|default]` | 当前 session 的 idle 探活（分钟）；`/config` 改全局默认。详见下方"常见问题 — Claude 子进程假死" |
+| `/timeout [N\|off\|default]` | 当前 session 的 idle 探活（分钟）；`/config` 改全局默认。详见下方"常见问题 — agent 子进程假死" |
 | `/ps` | 列出本机所有 start 进程，标识当前回复的是哪个 |
 | `/exit <id\|#>` | 终止指定 start 进程（自己 = graceful 退出；他人 = SIGTERM） |
 | `/reconnect` | 强制重连 WebSocket（网络抖动后 bot 没反应时用） |
-| `/doctor [描述]` | 把最近运行日志和你的描述喂给 Claude，自助诊断卡住 / 异常的原因 |
+| `/doctor [描述]` | 把最近运行日志和你的描述喂给当前 agent，自助诊断卡住 / 异常的原因 |
 | `/help` | 帮助卡片 |
-| 其它 `/xxx` | 原样交给 Claude |
+| 其它 `/xxx` | 原样交给当前 agent |
 
 **消息策略**：私聊 = 不需要 @，任何消息都回；**群（含话题群）= 默认要 @bot 才回**（0.1.22 起的新默认），不 @ 时 bot 完全沉默；@全员永远不响应；云文档评论必须 @bot。要恢复"群里也不强制 @"的老行为：`/config` → "群里需要 @ bot" → 选"否"。
 
@@ -105,7 +116,7 @@ daemon 的 stdout / stderr 写到 `~/.lark-channel/logs/daemon-stdout.log` 和 `
 | 路径 | 内容 |
 |---|---|
 | `~/.lark-channel/config.json` | 应用凭据（App ID / Secret），权限 600 |
-| `~/.lark-channel/sessions.json` | 每个 chat / 话题 的 Claude session id + cwd（+ 可选的 `/timeout` 覆盖） |
+| `~/.lark-channel/sessions.json` | 每个 chat / 话题 的 agent session/thread id + cwd（+ 可选的 `/timeout` 覆盖） |
 | `~/.lark-channel/workspaces.json` | 工作空间映射 |
 | `~/.lark-channel/processes.json` | 当前在跑的 start 进程注册中心（`ps`/`stop` 用），死进程会被自动清理 |
 | `~/.lark-channel/media/<chatId>/` | 下载的图片 / 文件，24h 自动清理 |
@@ -188,9 +199,11 @@ grep '"event":"enter"' ~/.lark-channel/logs/$(date +%Y-%m-%d).log | tail -5
 
 ## 常见问题
 
-**Claude 挂住不回复**：通常是 `claude` CLI 本身没登录，或者 session 指向了不存在的 cwd。发 `/status` 看当前状态；`/new` 重开会话往往就好。
+**agent 挂住不回复**：通常是当前 CLI 本身没登录，或者 session 指向了不存在的 cwd。发 `/status` 看当前状态；`/new` 重开会话往往就好。
 
-**Claude 子进程假死（卡片停在最后一帧不动）**：从 0.1.20 起支持 idle 探活：claude 一段时间没输出就被 SIGTERM kill，卡片末尾会标 "⏱ N 分钟无响应，已自动终止"。默认关闭。开启方式：`/config` 设全局值（分钟），或 `/timeout 10` 只对当前 session 生效；`/timeout off` 关掉某个 session 的探活；`/timeout default` 清掉 session 覆盖回退到全局。
+**Claude/Codex 的登录和配置存在哪里？** 在它们各自的 CLI 里。bridge 只把飞书 / Lark app 凭据和 bridge 偏好存在 `~/.lark-channel`；不会读取或写入 Claude Code 凭据、Codex 凭据，也不会改 `~/.codex/config.toml`。
+
+**agent 子进程假死（卡片停在最后一帧不动）**：从 0.1.20 起支持 idle 探活：agent 一段时间没输出就被 SIGTERM kill，卡片末尾会标 "⏱ N 分钟无响应，已自动终止"。默认关闭。开启方式：`/config` 设全局值（分钟），或 `/timeout 10` 只对当前 session 生效；`/timeout off` 关掉某个 session 的探活；`/timeout default` 清掉 session 覆盖回退到全局。
 
 **图片发过去 Claude 说看不到**：升级到最新版，0.1.0 之前的版本有文件名去重 bug。
 

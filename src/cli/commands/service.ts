@@ -141,7 +141,9 @@ async function reportConnectAfter(
 
   const entry = await waitForServiceConnect(appId, beforePids);
   if (entry) {
-    const agent = createAgent(parseAgentKind(agentName));
+    const agent = entry.agentId
+      ? { id: entry.agentId, displayName: entry.agentName ?? entry.agentId }
+      : createAgent(parseAgentKind(agentName));
     const verbZh = verb === 'started' ? '已启动' : '已重启';
     console.log(
       `✓ ${verbZh}  bot: ${entry.botName} (${entry.appId})  agent: ${agent.displayName} (${agent.id})  进程: ${entry.id}`,
@@ -280,6 +282,9 @@ export async function runServiceStatus(): Promise<void> {
 
   if (entry) {
     console.log(`✓ bot ${entry.botName} (${entry.appId}) 正在后台运行`);
+    if (entry.agentId || entry.agentName) {
+      console.log(`  Agent: ${entry.agentName ?? entry.agentId} (${entry.agentId ?? 'unknown'})`);
+    }
   } else {
     console.log('✓ bot 正在后台运行');
   }

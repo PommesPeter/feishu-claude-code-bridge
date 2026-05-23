@@ -72,7 +72,10 @@ describe('CodexAdapter', () => {
       { type: 'system', sessionId: 'thread_1' },
       { type: 'done' },
     ]);
-    expect(Buffer.concat(stdinChunks).toString('utf8')).toBe('say hi');
+    const stdin = Buffer.concat(stdinChunks).toString('utf8');
+    expect(stdin).toContain('# lark-channel-bridge 运行约定');
+    expect(stdin).toContain('bridge_context');
+    expect(stdin).toContain('say hi');
     expect(spawnMock).toHaveBeenCalledWith(
       'codex',
       [

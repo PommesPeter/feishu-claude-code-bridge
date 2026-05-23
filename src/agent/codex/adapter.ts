@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { log } from '../../core/logger';
+import { withBridgeSystemPrompt } from '../bridge-prompt';
 import type { AgentAdapter, AgentEvent, AgentRun, AgentRunOptions } from '../types';
 import { translateCodexEvent } from './jsonl';
 
@@ -51,7 +52,7 @@ export class CodexAdapter implements AgentAdapter {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    child.stdin.end(opts.prompt);
+    child.stdin.end(withBridgeSystemPrompt(opts.prompt));
 
     log.info('agent', 'spawn', {
       agent: this.id,

@@ -112,6 +112,8 @@ export async function runStart(opts: StartOptions): Promise<void> {
     tenant: cfg.accounts.app.tenant,
     configPath,
     version: pkg.version,
+    agentId: agent.id,
+    agentName: agent.displayName,
   });
   log.info('registry', 'registered', { id: entry.id, pid: process.pid });
 
