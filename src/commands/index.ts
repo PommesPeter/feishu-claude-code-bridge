@@ -357,7 +357,7 @@ async function handleResume(args: string, ctx: CommandContext): Promise<void> {
   const limit = Number.isFinite(n) && n > 0 && n <= 20 ? n : 5;
 
   const cwd = ctx.workspaces.cwdFor(ctx.scope) ?? homedir();
-  const sessions = await listRecentSessions(cwd, limit);
+  const sessions = await listRecentSessions(cwd, limit, { agentId: ctx.agent.id });
   const currentSession = ctx.sessions.getRaw(ctx.scope);
   const entries = sessions.map((s) => ({
     sessionId: s.sessionId,
