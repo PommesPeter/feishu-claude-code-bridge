@@ -140,6 +140,7 @@ function isSelfBridgeCommand(command: string, args: string[] | undefined): boole
   // Canonical form (post-wrapper): command is our own secrets-getter
   // script and args is empty. Match path exactly.
   if (command === paths.secretsGetterScript) return true;
+  if (process.platform === 'win32' && command === `${paths.secretsGetterScript}.cmd`) return true;
   // Legacy / hand-edited form: command is node and args end with
   // ['secrets', 'get']. Keep this branch so configs written by older
   // bridge versions, or by power-users editing config.json directly,
