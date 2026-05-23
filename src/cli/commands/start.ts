@@ -1,7 +1,7 @@
 import dns from 'node:dns';
 import { createInterface } from 'node:readline';
 import pkg from '../../../package.json';
-import { ClaudeAdapter } from '../../agent/claude/adapter';
+import { createAgent, parseAgentKind, type AgentKind } from '../../agent';
 import { startChannel, type BridgeChannel } from '../../bot/channel';
 import { runRegistrationWizard } from '../../bot/wizard';
 import type { Controls } from '../../commands';
@@ -52,6 +52,7 @@ const MEDIA_GC_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export interface StartOptions {
   config?: string;
   skipCheckLarkCli?: boolean;
+  agent?: string;
 }
 
 export async function runStart(opts: StartOptions): Promise<void> {
@@ -76,10 +77,10 @@ export async function runStart(opts: StartOptions): Promise<void> {
 
   await preFlightChecks({ skipCheckLarkCli: opts.skipCheckLarkCli });
 
-  const agent = new ClaudeAdapter();
+  const agentKind = parseAgentKind(opts.agent);
+  const agent = createAgent(agentKind);
   if (!(await agent.isAvailable())) {
-    console.error('✗ 未找到 claude CLI。请先安装 Claude Code：');
-    console.error('  https://docs.anthropic.com/en/docs/claude-code/quickstart');
+    printMissingAgent(agentKind);
     process.exit(1);
   }
 
@@ -213,6 +214,16 @@ export async function runStart(opts: StartOptions): Promise<void> {
 
   // keep the event loop alive until a signal arrives
   await new Promise<void>(() => {});
+}
+
+function printMissingAgent(agentKind: AgentKind): void {
+  if (agentKind === 'codex') {
+    console.error('✗ 未找到 codex CLI。请先安装并登录 Codex CLI。');
+    console.error('  https://developers.openai.com/codex/cli');
+    return;
+  }
+  console.error('✗ 未找到 claude CLI。请先安装 Claude Code：');
+  console.error('  https://docs.anthropic.com/en/docs/claude-code/quickstart');
 }
 
 /**

@@ -1,4 +1,4 @@
-import { ClaudeAdapter } from '../../agent/claude/adapter';
+import { createAgent, parseAgentKind } from '../../agent';
 import { isComplete } from '../../config/schema';
 import { loadConfig } from '../../config/store';
 import { daemonStderrPath, daemonStdoutPath } from '../../daemon/paths';
@@ -13,6 +13,8 @@ import { preFlightChecks } from '../preflight';
 export interface ServiceStartOptions {
   /** Skip lark-cli auto-install + bind during `start`. */
   skipCheckLarkCli?: boolean;
+  /** Agent to run inside the daemon. Defaults to Claude Code. */
+  agent?: string;
 }
 
 /**
@@ -117,6 +119,7 @@ async function waitForServiceConnect(
  */
 async function reportConnectAfter(
   verb: 'started' | 'restarted',
+  agentName: string | undefined,
   fn: () => ServiceResultLike,
 ): Promise<void> {
   const cfg = await loadConfig();
@@ -138,7 +141,7 @@ async function reportConnectAfter(
 
   const entry = await waitForServiceConnect(appId, beforePids);
   if (entry) {
-    const agent = new ClaudeAdapter();
+    const agent = createAgent(parseAgentKind(agentName));
     const verbZh = verb === 'started' ? '已启动' : '已重启';
     console.log(
       `✓ ${verbZh}  bot: ${entry.botName} (${entry.appId})  agent: ${agent.displayName} (${agent.id})  进程: ${entry.id}`,
@@ -166,7 +169,9 @@ export async function runServiceStart(opts: ServiceStartOptions = {}): Promise<v
   // it) will be non-TTY and would silently skip the install.
   await preFlightChecks({ skipCheckLarkCli: opts.skipCheckLarkCli });
 
-  await adapter.install();
+  const agentKind = parseAgentKind(opts.agent);
+  const runArgs = agentKind === 'claude' ? [] : ['--agent', agentKind];
+  await adapter.install(runArgs);
 
   // If already running, stop first so start operations don't race.
   if (adapter.isRunning()) {
@@ -186,7 +191,7 @@ export async function runServiceStart(opts: ServiceStartOptions = {}): Promise<v
     }
   }
 
-  await reportConnectAfter('started', adapter.start);
+  await reportConnectAfter('started', opts.agent, adapter.start);
 }
 
 /**
@@ -245,10 +250,10 @@ export async function runServiceRestart(): Promise<void> {
     process.exit(1);
   }
   if (adapter.isRunning()) {
-    await reportConnectAfter('restarted', adapter.restart);
+    await reportConnectAfter('restarted', undefined, adapter.restart);
     return;
   }
-  await reportConnectAfter('started', adapter.start);
+  await reportConnectAfter('started', undefined, adapter.start);
 }
 
 /** `bridge status` — report whether the daemon is running, with pid + log paths. */
