@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 export interface SessionSummary {
@@ -97,7 +97,7 @@ async function listCodexRecentSessions(
   const summaries = await Promise.all(
     files.map(async (path) => {
       const meta = await readCodexSessionMeta(path);
-      if (!meta || meta.cwd !== cwd) return null;
+      if (!meta || !sameCodexCwd(meta.cwd, cwd)) return null;
       const st = await stat(path).catch(() => null);
       const indexed = index.get(meta.id);
       const { preview, lineCount } = await summarizeCodex(path, indexed?.threadName);
@@ -114,6 +114,14 @@ async function listCodexRecentSessions(
     .filter((s): s is SessionSummary => s !== null)
     .sort((a, b) => b.mtime - a.mtime)
     .slice(0, limit);
+}
+
+function sameCodexCwd(a: string, b: string): boolean {
+  const normalize = (value: string): string => {
+    const resolved = resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(a) === normalize(b);
 }
 
 async function findJsonlFiles(dir: string): Promise<string[]> {

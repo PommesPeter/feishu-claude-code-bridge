@@ -87,6 +87,41 @@ describe('session history', () => {
       }),
     ]);
   });
+
+  it('matches Codex sessions when Windows path separators differ', async () => {
+    const root = await makeTempHome();
+    const bridgeCwd = 'C:\\Users\\me/Workspace/repo';
+    const codexCwd = 'C:\\Users\\me\\Workspace\\repo';
+    await mkdir(join(root, '.codex', 'sessions', '2026', '05', '23'), { recursive: true });
+    await writeFile(
+      join(root, '.codex', 'sessions', '2026', '05', '23', 'rollout-2026-05-23T15-32-25-019e53bf-e53f-7ff2-8a97-63790b8de50c.jsonl'),
+      [
+        JSON.stringify({
+          timestamp: '2026-05-23T07:32:30.902Z',
+          type: 'session_meta',
+          payload: { id: '019e53bf-e53f-7ff2-8a97-63790b8de50c', cwd: codexCwd },
+        }),
+        JSON.stringify({
+          timestamp: '2026-05-23T07:32:31.000Z',
+          type: 'event_msg',
+          payload: { type: 'user_message', message: 'same workspace, different separators' },
+        }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+
+    const sessions = await listRecentSessions(bridgeCwd, 5, {
+      agentId: 'codex',
+      homeDir: root,
+    });
+
+    expect(sessions).toEqual([
+      expect.objectContaining({
+        sessionId: '019e53bf-e53f-7ff2-8a97-63790b8de50c',
+        preview: 'same workspace, different separators',
+      }),
+    ]);
+  });
 });
 
 async function makeTempHome(): Promise<string> {
