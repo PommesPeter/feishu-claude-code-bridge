@@ -30,8 +30,9 @@ program
   .command('run')
   .description('Run the bridge in the foreground (was `start` in older versions)')
   .option('-c, --config <path>', 'path to config file')
+  .option('--agent <agent>', 'local coding agent to run: claude or codex', 'claude')
   .option('--skip-check-lark-cli', 'skip lark-cli pre-flight check (auto-install + bind)')
-  .action(async (opts: { config?: string; skipCheckLarkCli?: boolean }) => {
+  .action(async (opts: { config?: string; agent?: string; skipCheckLarkCli?: boolean }) => {
     await runStart(opts);
   });
 
@@ -54,8 +55,9 @@ program
 program
   .command('start')
   .description('Install (if needed) and start the bridge as an OS-managed daemon')
+  .option('--agent <agent>', 'local coding agent to run: claude or codex', 'claude')
   .option('--skip-check-lark-cli', 'skip lark-cli pre-flight check (auto-install + bind)')
-  .action(async (opts: { skipCheckLarkCli?: boolean }) => {
+  .action(async (opts: { agent?: string; skipCheckLarkCli?: boolean }) => {
     await runServiceStart(opts);
   });
 

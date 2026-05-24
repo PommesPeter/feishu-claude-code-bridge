@@ -22,11 +22,20 @@ export function runPs(): void {
       id: e.id,
       pid: String(e.pid),
       app,
+      agent: e.agentName ? `${e.agentName} (${e.agentId ?? '?'})` : e.agentId ?? '-',
       started: ago,
       version: e.version,
     };
   });
-  const headers = { idx: '#', id: 'ID', pid: 'PID', app: 'Bot', started: '启动', version: '版本' };
+  const headers = {
+    idx: '#',
+    id: 'ID',
+    pid: 'PID',
+    app: 'Bot',
+    agent: 'Agent',
+    started: '启动',
+    version: '版本',
+  };
   printTable([headers, ...rows]);
 }
 

@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 export interface SessionSummary {
@@ -11,17 +11,38 @@ export interface SessionSummary {
   lineCount: number;
 }
 
+export interface ListRecentSessionsOptions {
+  agentId?: string;
+  homeDir?: string;
+}
+
 function encodeCwd(cwd: string): string {
   return cwd.replace(/\//g, '-');
 }
 
-function claudeProjectDir(cwd: string): string {
-  return join(homedir(), '.claude', 'projects', encodeCwd(cwd));
+function claudeProjectDir(cwd: string, homeDir: string): string {
+  return join(homeDir, '.claude', 'projects', encodeCwd(cwd));
 }
 
 /** Return the most recent `limit` jsonl sessions for the given cwd, newest first. */
-export async function listRecentSessions(cwd: string, limit = 5): Promise<SessionSummary[]> {
-  const dir = claudeProjectDir(cwd);
+export async function listRecentSessions(
+  cwd: string,
+  limit = 5,
+  opts: ListRecentSessionsOptions = {},
+): Promise<SessionSummary[]> {
+  const homeDir = opts.homeDir ?? homedir();
+  if (opts.agentId === 'codex') {
+    return listCodexRecentSessions(cwd, limit, homeDir);
+  }
+  return listClaudeRecentSessions(cwd, limit, homeDir);
+}
+
+async function listClaudeRecentSessions(
+  cwd: string,
+  limit: number,
+  homeDir: string,
+): Promise<SessionSummary[]> {
+  const dir = claudeProjectDir(cwd, homeDir);
   let files: string[];
   try {
     files = await readdir(dir);
@@ -55,6 +76,174 @@ export async function listRecentSessions(cwd: string, limit = 5): Promise<Sessio
       return { sessionId, mtime: entry.mtime, preview, lineCount };
     }),
   );
+}
+
+interface CodexIndexEntry {
+  id: string;
+  threadName?: string;
+  updatedAtMs?: number;
+}
+
+async function listCodexRecentSessions(
+  cwd: string,
+  limit: number,
+  homeDir: string,
+): Promise<SessionSummary[]> {
+  const root = join(homeDir, '.codex', 'sessions');
+  const files = await findJsonlFiles(root);
+  if (files.length === 0) return [];
+
+  const index = await readCodexIndex(join(homeDir, '.codex', 'session_index.jsonl'));
+  const summaries = await Promise.all(
+    files.map(async (path) => {
+      const meta = await readCodexSessionMeta(path);
+      if (!meta || !sameCodexCwd(meta.cwd, cwd)) return null;
+      const st = await stat(path).catch(() => null);
+      const indexed = index.get(meta.id);
+      const { preview, lineCount } = await summarizeCodex(path, indexed?.threadName);
+      return {
+        sessionId: meta.id,
+        mtime: indexed?.updatedAtMs ?? st?.mtimeMs ?? 0,
+        preview,
+        lineCount,
+      };
+    }),
+  );
+
+  return summaries
+    .filter((s): s is SessionSummary => s !== null)
+    .sort((a, b) => b.mtime - a.mtime)
+    .slice(0, limit);
+}
+
+function sameCodexCwd(a: string, b: string): boolean {
+  const normalize = (value: string): string => {
+    const resolved = resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(a) === normalize(b);
+}
+
+async function findJsonlFiles(dir: string): Promise<string[]> {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+
+  const nested = await Promise.all(
+    entries.map(async (entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return findJsonlFiles(path);
+      return entry.isFile() && entry.name.endsWith('.jsonl') ? [path] : [];
+    }),
+  );
+  return nested.flat();
+}
+
+async function readCodexIndex(path: string): Promise<Map<string, CodexIndexEntry>> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return new Map();
+    throw err;
+  }
+
+  const out = new Map<string, CodexIndexEntry>();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const obj = JSON.parse(line) as {
+        id?: unknown;
+        thread_name?: unknown;
+        updated_at?: unknown;
+      };
+      if (typeof obj.id !== 'string') continue;
+      const updatedAtMs =
+        typeof obj.updated_at === 'string' ? Date.parse(obj.updated_at) : Number.NaN;
+      out.set(obj.id, {
+        id: obj.id,
+        ...(typeof obj.thread_name === 'string' ? { threadName: obj.thread_name } : {}),
+        ...(Number.isFinite(updatedAtMs) ? { updatedAtMs } : {}),
+      });
+    } catch {
+      /* malformed index line */
+    }
+  }
+  return out;
+}
+
+async function readCodexSessionMeta(path: string): Promise<{ id: string; cwd: string } | null> {
+  const stream = createReadStream(path, { encoding: 'utf8' });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      try {
+        const obj = JSON.parse(line) as {
+          type?: unknown;
+          payload?: { id?: unknown; cwd?: unknown };
+        };
+        if (obj.type !== 'session_meta') return null;
+        const id = obj.payload?.id;
+        const cwd = obj.payload?.cwd;
+        if (typeof id === 'string' && typeof cwd === 'string') {
+          return { id, cwd };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+}
+
+async function summarizeCodex(
+  path: string,
+  fallbackPreview: string | undefined,
+): Promise<{ preview: string; lineCount: number }> {
+  const stream = createReadStream(path, { encoding: 'utf8' });
+  const rl = createInterface({ input: stream });
+  let preview = fallbackPreview ?? '';
+  let lineCount = 0;
+  try {
+    for await (const line of rl) {
+      lineCount++;
+      if (!preview) {
+        try {
+          const obj = JSON.parse(line) as {
+            type?: unknown;
+            payload?: { type?: unknown; message?: unknown };
+          };
+          if (obj.type === 'event_msg' && obj.payload?.type === 'user_message') {
+            const text = codexUserText(obj.payload.message);
+            if (text) preview = text.slice(0, 80);
+          }
+        } catch {
+          /* malformed line */
+        }
+      }
+      if (lineCount > 20_000) break;
+    }
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+  return { preview: preview || '(空会话)', lineCount };
+}
+
+function codexUserText(message: unknown): string {
+  if (typeof message === 'string') return message.trim();
+  if (!message || typeof message !== 'object') return '';
+  const text = (message as { text?: unknown }).text;
+  return typeof text === 'string' ? text.trim() : '';
 }
 
 async function summarize(path: string): Promise<{ preview: string; lineCount: number }> {
